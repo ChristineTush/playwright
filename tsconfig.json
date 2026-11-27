@@ -1,0 +1,16 @@
+{
+  // TypeScript settings. Playwright compiles TS on the fly, so this file is
+  // mainly used by your editor and by `npm run typecheck` (a CI quality gate).
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "strict": true,               // catch more mistakes at compile time
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,               // we never output .js files – Playwright runs TS directly
+    "resolveJsonModule": true,
+    "types": ["node"]
+  },
+  "include": ["playwright.config.ts", "tests/**/*.ts", "pages/**/*.ts", "fixtures/**/*.ts", "test-data/**/*.ts", "utils/**/*.ts"]
+}

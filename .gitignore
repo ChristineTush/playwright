@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Playwright outputs (regenerated on every run)
+test-results/
+playwright-report/
+blob-report/
+all-blob-reports/
+playwright/.cache/
+
+# Saved login sessions – NEVER commit these (they contain auth cookies)
+playwright/.auth/
+
+# Local env files
+.env
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+
+# Playwright
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

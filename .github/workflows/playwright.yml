@@ -1,0 +1,160 @@
+# =====================================================================
+#  CI/CD pipeline for the Playwright test suite
+# =====================================================================
+#  Flow:
+#    typecheck ──► test (4 parallel jobs: api, chromium, firefox, webkit)
+#                    └──► report (merge all results into ONE HTML report)
+#                            └──► deploy-report (publish to GitHub Pages – main branch only)
+#
+#  Docs: https://playwright.dev/docs/ci-intro
+# =====================================================================
+name: Playwright Tests
+
+# ---- WHEN does the pipeline run? ----
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}          # adds a "Run workflow" button in the Actions tab
+  schedule:
+    - cron: '0 6 * * 1-5'        # nightly regression: 06:00 UTC, Monday–Friday
+
+# Cancel an older run of the same branch if a newer commit arrives.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least-privilege by default; jobs that need more ask for it explicitly.
+permissions:
+  contents: read
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1) Quality gate: fail fast on TypeScript errors before spending
+  #    minutes running browsers.
+  # ------------------------------------------------------------------
+  typecheck:
+    name: TypeScript check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm                 # caches ~/.npm using package-lock.json
+      - run: npm ci                  # clean, reproducible install from the lock file
+      - run: npm run typecheck
+
+  # ------------------------------------------------------------------
+  # 2) Run tests. A MATRIX creates one parallel job per project.
+  # ------------------------------------------------------------------
+  test:
+    name: Tests (${{ matrix.project }})
+    needs: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false               # let all browsers finish even if one fails
+      matrix:
+        project: [api, chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # API tests don't need a browser, so we skip the (slow) download for them.
+      - name: Install Playwright browser + OS dependencies
+        if: matrix.project != 'api'
+        run: npx playwright install --with-deps ${{ matrix.project }}
+
+      # --project=chromium automatically also runs its `setup` dependency.
+      - name: Run Playwright tests
+        run: npx playwright test --project=${{ matrix.project }}
+        env:
+          BLOB_REPORT_NAME: ${{ matrix.project }}   # gives each job's report a unique file name
+          # Example for real environments:
+          # TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+
+      # Upload results even when tests fail (that's when you need them most!).
+      - name: Upload blob report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.project }}
+          path: blob-report
+          retention-days: 7
+
+      - name: Upload traces, screenshots & videos of failures
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.project }}
+          path: test-results
+          retention-days: 7
+
+  # ------------------------------------------------------------------
+  # 3) Merge the 4 blob reports into a single HTML report.
+  # ------------------------------------------------------------------
+  report:
+    name: Merge HTML report
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Download all blob reports
+        uses: actions/download-artifact@v4
+        with:
+          path: all-blob-reports
+          pattern: blob-report-*
+          merge-multiple: true
+
+      - name: Merge into one HTML report
+        run: npx playwright merge-reports --reporter html ./all-blob-reports
+
+      - name: Upload HTML report (downloadable from the run summary)
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report
+          path: playwright-report
+          retention-days: 14
+
+      - name: Prepare report for GitHub Pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: playwright-report
+
+  # ------------------------------------------------------------------
+  # 4) Publish the report as a website (great for your portfolio!).
+  #    One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+  # ------------------------------------------------------------------
+  deploy-report:
+    name: Publish report to GitHub Pages
+    needs: report
+    if: ${{ !cancelled() && needs.report.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

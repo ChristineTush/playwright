@@ -1,0 +1,5 @@
+{
+  // VS Code will suggest installing the official Playwright extension:
+  // run/debug tests from the sidebar, pick locators, record tests.
+  "recommendations": ["ms-playwright.playwright"]
+}
